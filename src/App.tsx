@@ -10,6 +10,7 @@ import {
 import { AcousticOscilloscope } from './components/AcousticOscilloscope';
 import { EventLogAndStatus } from './components/EventLogAndStatus';
 import { PhysicalAIPanel } from './components/PhysicalAIPanel';
+import { RescueAIAgent } from './components/RescueAIAgent';
 import { TacticalArrayScope } from './components/TacticalArrayScope';
 import { VoiceClarityDeck } from './components/VoiceClarityDeck';
 import { DemoAcousticSimulator, parseHardwarePacket } from './engine/dataSource';
@@ -459,6 +460,15 @@ export function App() {
           </div>
 
           <div className="flex flex-col gap-3.5 lg:col-span-5">
+            <RescueAIAgent
+              channels={channels}
+              spatial={spatial}
+              ai={ai}
+              events={events}
+              hardware={hardware}
+              onCalibrateFloor={handleCalibrateFloor}
+              onExportPNG={handleExportPNG}
+            />
             <PhysicalAIPanel
               ai={ai}
               mode={mode}
