@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-base: #0b0e0b;
+    --bg-panel: #111511;
+    --bg-elevated: #161c16;
+    --border-steel: #273127;
+    --border-strong: #374537;
+    --text-primary: #d5ddd3;
+    --text-muted: #7c8a7b;
+    --m1-green: #4ade80;
+    --m2-amber: #eab308;
+    --m3-khaki: #d6c38b;
+    --m4-orange: #f97316;
+    --alert-red: #ef4444;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    background-image:
+      linear-gradient(rgba(74, 222, 128, 0.025) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(74, 222, 128, 0.025) 1px, transparent 1px);
+    background-size: 32px 32px;
+  }
+
+  .font-mono-tech {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tac-panel {
+  background-color: #111511;
+  border: 1px solid #273127;
+  position: relative;
+}
+
+.tac-panel::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid #4c614c;
+  border-left: 2px solid #4c614c;
+  pointer-events: none;
+}
+
+.tac-panel::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-bottom: 2px solid #4c614c;
+  border-right: 2px solid #4c614c;
+  pointer-events: none;
+}
+
+.tac-inset {
+  background-color: #0c100c;
+  border: 1px solid #222b22;
+}
+
+/* Custom slim tactical scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0b0e0b;
+}
+::-webkit-scrollbar-thumb {
+  background: #2b372b;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3e503e;
+}
