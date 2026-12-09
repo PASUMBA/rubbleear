@@ -48,7 +48,7 @@ function median3(a: number, b: number, c: number): number {
  */
 export class PhysicalAIEngine {
   private buffers: Record<MicId, ChannelBuffer>;
-  private gateMargin: number = 28; // ADC units above mu + 2.5*sigma
+  private gateMargin: number = 8; // Low default threshold so every voice on every mic is detected
   private suppressedNoiseCount = 0;
   private usefulEventCount = 0;
   private lastEventEmitAt = 0;
@@ -98,7 +98,7 @@ export class PhysicalAIEngine {
   }
 
   public setGateMargin(margin: number) {
-    this.gateMargin = Math.max(10, Math.min(160, margin));
+    this.gateMargin = Math.max(2, Math.min(120, margin));
   }
 
   public getGateMargin(): number {
@@ -176,46 +176,41 @@ export class PhysicalAIEngine {
       buf.medBuf = [buf.medBuf[1], buf.medBuf[2], rawClamped];
       const filteredRaw = median3(buf.medBuf[0], buf.medBuf[1], buf.medBuf[2]);
 
-      const sigma = Math.sqrt(Math.max(4, buf.variance));
-      // Effective per-channel gate combines user margin + 2.2 * ambient sigma
-      const channelGate = this.gateMargin + sigma * 1.4;
+      const sigma = Math.sqrt(Math.max(2, buf.variance));
+      // Light per-channel threshold so every mic detects every voice cleanly
+      const channelGate = this.gateMargin;
       const delta = filteredRaw - buf.floor;
 
-      // Adapt rolling mean (mu) & variance (sigma^2) only during quiet/ambient frames
+      // Adapt rolling mean (mu) & variance (sigma^2) only during quiet frames
       if (!this.isCalibrating) {
-        if (delta < channelGate * 0.9) {
-          buf.floor = buf.floor * 0.95 + filteredRaw * 0.05;
+        if (delta < Math.max(6, channelGate * 0.85)) {
+          buf.floor = buf.floor * 0.96 + filteredRaw * 0.04;
           const diff = filteredRaw - buf.floor;
           buf.variance = Math.max(
-            4,
-            Math.min(450, buf.variance * 0.94 + diff * diff * 0.06)
+            2,
+            Math.min(250, buf.variance * 0.95 + diff * diff * 0.05)
           );
         } else {
-          buf.floor = buf.floor * 0.997 + filteredRaw * 0.003;
+          buf.floor = buf.floor * 0.9985 + filteredRaw * 0.0015;
         }
       }
 
       floorSum += buf.floor;
-      sigmaSum += Math.sqrt(Math.max(4, buf.variance));
+      sigmaSum += Math.sqrt(Math.max(2, buf.variance));
 
-      // Blend RMS if provided by precision firmware for smoother true acoustic energy
+      // Blend RMS if provided by precision firmware
       const rmsHint = sample.rms && typeof sample.rms[id] === 'number' ? sample.rms[id]! : null;
       const aboveFloor = Math.max(0, filteredRaw - buf.floor);
       const effectiveEnergy =
-        rmsHint !== null ? Math.max(aboveFloor, aboveFloor * 0.7 + rmsHint * 0.45) : aboveFloor;
+        rmsHint !== null ? Math.max(aboveFloor, aboveFloor * 0.75 + rmsHint * 0.45) : aboveFloor;
 
-      // Precision soft-knee noise gate
-      const gated =
-        effectiveEnergy > channelGate
-          ? effectiveEnergy - channelGate * 0.42
-          : effectiveEnergy > channelGate * 0.65
-          ? (effectiveEnergy - channelGate * 0.65) * 0.22
-          : 0;
+      // Pass full voice energy through whenever above threshold (no signal eating)
+      const gated = effectiveEnergy >= channelGate ? effectiveEnergy : 0;
 
       processedMap[id] = Math.round(gated);
       buf.peak = Math.max(processedMap[id], buf.peak * 0.975);
 
-      const isActive = effectiveEnergy > channelGate;
+      const isActive = effectiveEnergy >= channelGate;
       if (isActive && !buf.wasActive) {
         buf.lastOnsetAt = now;
       }
@@ -315,19 +310,18 @@ export class PhysicalAIEngine {
       ? 'Calibrating per-channel ambient noise floor (μ ± σ)...'
       : 'Acoustic floor nominal — scanning 4-mic array';
 
-    const effectiveGateAvg = this.gateMargin + ambientSigmaAvg * 1.4;
+    const effectiveGateAvg = this.gateMargin;
     const hasSubGateNoise =
-      maxRawAboveFloor > Math.max(8, ambientSigmaAvg * 2) &&
-      maxRawAboveFloor <= effectiveGateAvg * 1.05;
+      maxRawAboveFloor > 2 && maxRawAboveFloor < effectiveGateAvg;
 
     if (this.isCalibrating) {
       classification = 'QUIET';
       confidence = 100;
-    } else if (maxProcessed < 10) {
+    } else if (maxProcessed < Math.max(4, this.gateMargin)) {
       if (hasSubGateNoise) {
         classification = 'AMBIENT_IGNORED';
-        confidence = Math.min(97, Math.round(66 + (maxRawAboveFloor / effectiveGateAvg) * 28));
-        reason = `Sub-gate external sound (${Math.round(maxRawAboveFloor)} ΔADC < ${Math.round(effectiveGateAvg)} μ+σ gate) ignored`;
+        confidence = Math.min(95, Math.round(60 + (maxRawAboveFloor / Math.max(1, effectiveGateAvg)) * 30));
+        reason = `Below gate (${Math.round(maxRawAboveFloor)} ΔADC < ${Math.round(effectiveGateAvg)} gate)`;
         if (now - this.lastNoiseCountAt > 1400) {
           this.suppressedNoiseCount++;
           this.lastNoiseCountAt = now;
@@ -336,43 +330,37 @@ export class PhysicalAIEngine {
         classification = 'QUIET';
         confidence = 96;
       }
-    } else if (spatialContrast < 0.15 && crestFactor < 1.55 && maxProcessed < 78) {
-      classification = 'AMBIENT_IGNORED';
-      confidence = 85;
-      reason = 'Uniform non-localized external noise across all 4 mics — suppressed';
-      if (now - this.lastNoiseCountAt > 1400) {
-        this.suppressedNoiseCount++;
-        this.lastNoiseCountAt = now;
-      }
     } else {
+      // Detect EVERY voice / acoustic signal on every mic (never reject due to uniform 4-mic pickup)
       const dutyCycle = aboveHalfCount / recentWin.length;
 
-      if (crestFactor >= 2.2 && dutyCycle < 0.3) {
+      if (crestFactor >= 2.35 && dutyCycle < 0.28) {
         classification = 'TAPPING';
         const zcrBonus = zcrVal !== null && zcrVal >= 12 ? 4 : 0;
-        confidence = Math.min(98, Math.round(70 + (crestFactor - 2.0) * 18 + zcrBonus));
+        confidence = Math.min(98, Math.round(72 + (crestFactor - 2.1) * 18 + zcrBonus));
         reason = `Sharp percussive impulse (crest ${crestFactor.toFixed(2)}${zcrVal !== null ? `, ZCR ${zcrVal}` : ''})`;
       } else if (
         modulationHz >= 0.2 &&
-        modulationHz <= 1.3 &&
-        peakWin < 175 &&
+        modulationHz <= 1.25 &&
+        peakWin < 160 &&
         crestFactor >= 1.4 &&
         crestFactor < 2.25 &&
-        dutyCycle >= 0.2 &&
-        dutyCycle <= 0.6
+        dutyCycle >= 0.22 &&
+        dutyCycle <= 0.58
       ) {
         classification = 'BREATHING';
-        confidence = Math.min(95, Math.round(66 + (1 - Math.abs(modulationHz - 0.55)) * 24));
-        reason = `Periodic respiratory cadence (${modulationHz.toFixed(2)} Hz) above calibrated floor`;
-      } else if (dutyCycle >= 0.4 && crestFactor < 1.92 && sustainMs >= 320) {
+        confidence = Math.min(95, Math.round(68 + (1 - Math.abs(modulationHz - 0.55)) * 22));
+        reason = `Periodic respiratory cadence (${modulationHz.toFixed(2)} Hz) detected`;
+      } else if (dutyCycle >= 0.45 && crestFactor < 1.85 && sustainMs >= 380) {
         classification = 'MOANING';
         const zcrBonus = zcrVal !== null && zcrVal <= 10 ? 4 : 0;
-        confidence = Math.min(96, Math.round(68 + dutyCycle * 30 + zcrBonus));
+        confidence = Math.min(96, Math.round(70 + dutyCycle * 28 + zcrBonus));
         reason = `Sustained vocal resonance (${Math.round(sustainMs)} ms, duty ${Math.round(dutyCycle * 100)}%)`;
       } else {
         classification = 'VOICE';
-        confidence = Math.min(96, Math.round(67 + spatialContrast * 25));
-        reason = `Modulated speech-band burst (${modulationHz.toFixed(1)} Hz, crest ${crestFactor.toFixed(2)})`;
+        const activeCount = MIC_IDS.filter((id) => enabledMics[id] && processedMap[id] >= Math.max(4, this.gateMargin)).length;
+        confidence = Math.min(97, Math.round(74 + activeCount * 5));
+        reason = `Voice detected across ${activeCount}/4 mic(s) — clearest on ${clearestMic} (${maxProcessed} ΔADC)`;
       }
     }
 
@@ -388,7 +376,7 @@ export class PhysicalAIEngine {
     let bearingDeg: number | null = null;
     let spatialValid = false;
 
-    if (isUsefulSignal && totalProcessed > 18) {
+    if (isUsefulSignal && totalProcessed >= 4) {
       let wx = 0;
       let wy = 0;
       let wSum = 0;
@@ -484,7 +472,7 @@ export class PhysicalAIEngine {
         peak: Math.round(buf.peak),
         snrDb: snr,
         clarityScore,
-        active: enabled && proc > 10,
+        active: enabled && proc >= Math.max(4, this.gateMargin),
         eqBands,
       };
     }

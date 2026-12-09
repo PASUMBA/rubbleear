@@ -132,15 +132,15 @@ export const PhysicalAIPanel: React.FC<Props> = ({
         </div>
 
         <div className="mt-1.5 flex items-center justify-between font-mono-tech text-[10px] text-[#eab308]">
-          <span>MARGIN: +{ai.noiseGateThreshold} ΔADC + 1.4σ</span>
-          <span>MEDIAN-3 SPIKE FILTER: ON</span>
+          <span>ALL-MIC VOICE THRESHOLD: +{ai.noiseGateThreshold} ΔADC</span>
+          <span>MEDIAN-3 FILTER: ON</span>
         </div>
 
         <input
           type="range"
-          min={12}
+          min={2}
           max={120}
-          step={2}
+          step={1}
           value={ai.noiseGateThreshold}
           onChange={(e) => onGateChange(Number(e.target.value))}
           className="mt-1.5 w-full accent-[#4ade80] cursor-pointer"

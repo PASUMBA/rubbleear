@@ -103,15 +103,10 @@ void loop() {
       }
       if (sign != 0) prevSign[i] = sign;
 
-      // 2-sample debounced onset trigger above 4*sigma
-      float trig = noiseSigma[i] * 4.0f + 18.0f;
-      if (onsetUs[i] < 0) {
-        if (absDev > trig) {
-          onsetHits[i]++;
-          if (onsetHits[i] >= 2) onsetUs[i] = (long)nowUs;
-        } else {
-          onsetHits[i] = 0;
-        }
+      // Sensitive onset trigger above 2*sigma + 6 so every voice on every mic is captured
+      float trig = noiseSigma[i] * 2.0f + 6.0f;
+      if (onsetUs[i] < 0 && absDev > trig) {
+        onsetUs[i] = (long)nowUs;
       }
 
       // Very slow DC-offset drift tracking

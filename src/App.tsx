@@ -66,7 +66,7 @@ const INITIAL_AI: PhysicalAIState = {
   crestFactor: 0,
   sustainMs: 0,
   modulationHz: 0,
-  noiseGateThreshold: 28,
+  noiseGateThreshold: 8,
   ambientFloorAvg: 92,
   ambientSigmaAvg: 4.0,
   isCalibrating: false,

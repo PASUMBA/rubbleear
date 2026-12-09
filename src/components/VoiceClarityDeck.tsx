@@ -124,18 +124,29 @@ export const VoiceClarityDeck: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* Clearest Lock Badge */}
+              {/* Clearest / Per-Mic Voice Detected Badge */}
               <div className="mt-2 h-5">
                 {isClearest ? (
                   <span
                     className="inline-block px-1.5 py-0.5 font-mono-tech text-[10px] font-bold tracking-wider uppercase"
                     style={{ backgroundColor: m.color, color: '#090c09' }}
                   >
-                    #1 CLEAREST VOICE
+                    #1 CLEAREST · VOICE
+                  </span>
+                ) : ch.active ? (
+                  <span
+                    className="inline-block border px-1.5 py-0.5 font-mono-tech text-[10px] font-bold tracking-wider uppercase"
+                    style={{
+                      borderColor: m.color,
+                      backgroundColor: m.color + '20',
+                      color: m.color,
+                    }}
+                  >
+                    VOICE DETECTED
                   </span>
                 ) : (
                   <span className="font-mono-tech text-[10px] text-[#5e6e5d]">
-                    {ch.active ? 'SIGNAL ACTIVE' : 'FLOOR STANDBY'}
+                    LISTENING
                   </span>
                 )}
               </div>
