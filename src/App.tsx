@@ -37,6 +37,7 @@ function createInitialChannels(): Record<MicId, ChannelTelemetry> {
     enabled: true,
     raw: 92,
     noiseFloor: 92,
+    noiseSigma: 4.0,
     processed: 0,
     peak: 0,
     snrDb: 0,
@@ -65,15 +66,17 @@ const INITIAL_AI: PhysicalAIState = {
   crestFactor: 0,
   sustainMs: 0,
   modulationHz: 0,
-  noiseGateThreshold: 34,
+  noiseGateThreshold: 28,
   ambientFloorAvg: 92,
+  ambientSigmaAvg: 4.0,
+  isCalibrating: false,
+  calibrationProgress: 100,
   suppressedNoiseCount: 0,
   usefulEventCount: 0,
-  reason: 'Initializing Physical-AI adaptive noise floor...',
+  reason: 'Initializing variance-aware Physical-AI noise floor...',
 };
 
 export function App() {
-  // Auto-start monitoring on load (zero human clicks required)
   const [isMonitoring, setIsMonitoring] = useState(true);
   const [mode, setMode] = useState<SystemMode>('DEMO');
   const [scenario, setScenario] = useState<DemoScenario>('AUTO_CYCLE');
@@ -96,7 +99,7 @@ export function App() {
     mode: 'DEMO',
     connected: false,
     portLabel: 'DEMO SIMULATOR',
-    sampleRateHz: 20,
+    sampleRateHz: 25,
     packetsReceived: 0,
     lastPacketAt: null,
     error: null,
@@ -117,7 +120,7 @@ export function App() {
     monitoringRef.current = isMonitoring;
   }, [isMonitoring]);
 
-  const ingestSample = useCallback((sample: RawSample, rateHz = 20) => {
+  const ingestSample = useCallback((sample: RawSample, rateHz = 25) => {
     if (!monitoringRef.current) return;
     const res = engineRef.current.process(sample, enabledRef.current, rateHz);
     setChannels(res.channels);
@@ -137,7 +140,6 @@ export function App() {
     }));
   }, []);
 
-  // Uptime counter
   useEffect(() => {
     const id = window.setInterval(() => {
       if (monitoringRef.current) {
@@ -147,14 +149,14 @@ export function App() {
     return () => clearInterval(id);
   }, []);
 
-  // Automatic 20 Hz Demo Wave Stream (starts immediately on load)
+  // Automatic 25 Hz Demo Wave Stream (starts immediately on load)
   useEffect(() => {
     if (mode !== 'DEMO') return;
     const id = window.setInterval(() => {
       if (!monitoringRef.current) return;
       const sample = simRef.current.nextSample();
-      ingestSample(sample, 20);
-    }, 50);
+      ingestSample(sample, 25);
+    }, 40);
     return () => clearInterval(id);
   }, [mode, ingestSample]);
 
@@ -178,7 +180,7 @@ export function App() {
       mode: 'DEMO',
       connected: false,
       portLabel: 'DEMO SIMULATOR',
-      sampleRateHz: 20,
+      sampleRateHz: 25,
       packetsReceived: 0,
       lastPacketAt: null,
       error: null,
@@ -214,7 +216,7 @@ export function App() {
         mode: 'LIVE_SERIAL',
         connected: true,
         portLabel: 'UNO Q USB @ 115200',
-        sampleRateHz: 20,
+        sampleRateHz: 25,
         packetsReceived: 0,
         lastPacketAt: null,
         error: null,
@@ -236,7 +238,7 @@ export function App() {
             buffer = lines.pop() ?? '';
             for (const line of lines) {
               const pkt = parseHardwarePacket(line);
-              if (pkt) ingestSample(pkt, 20);
+              if (pkt) ingestSample(pkt, 25);
             }
           }
         } finally {
@@ -263,7 +265,7 @@ export function App() {
         mode: 'LIVE_WS',
         connected: false,
         portLabel: url,
-        sampleRateHz: 20,
+        sampleRateHz: 25,
         packetsReceived: 0,
         lastPacketAt: null,
         error: null,
@@ -274,7 +276,7 @@ export function App() {
       };
       ws.onmessage = (ev) => {
         const pkt = parseHardwarePacket(String(ev.data));
-        if (pkt) ingestSample(pkt, 20);
+        if (pkt) ingestSample(pkt, 25);
       };
       ws.onerror = () => {
         setHardware((prev) => ({
@@ -302,6 +304,10 @@ export function App() {
   const handleGateChange = (margin: number) => {
     engineRef.current.setGateMargin(margin);
     setAi((prev) => ({ ...prev, noiseGateThreshold: margin }));
+  };
+
+  const handleCalibrateFloor = () => {
+    engineRef.current.startCalibration();
   };
 
   const handleToggleMic = (id: MicId) => {
@@ -381,7 +387,7 @@ export function App() {
             </span>
           </div>
 
-          {/* Right Controls: Pause/Resume + Visual Plot Map Export (Replacing CSV) */}
+          {/* Right Controls */}
           <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[11px]">
             <button
               type="button"
@@ -420,9 +426,8 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content — Array-First Asymmetric Tactical Grid */}
+      {/* Main Content */}
       <main className="mx-auto max-w-[1640px] p-3.5">
-        {/* Top Concentration Command Strip */}
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 border border-[#2d3c2d] bg-[#121812] px-4 py-2 font-mono-tech text-xs">
           <div className="flex items-center gap-2.5">
             <span className="bg-[#4ade80] px-1.5 py-0.5 text-[10px] font-bold text-[#090c09]">
@@ -433,14 +438,12 @@ export function App() {
             </span>
           </div>
           <div className="text-[11px] text-[#8b9c89]">
-            PHYSICAL-AI NOISE GATE: IGNORING EXTERNAL LOW SOUNDS &lt; +
-            {ai.noiseGateThreshold} ΔADC
+            PRECISION GATE: FLOOR {ai.ambientFloorAvg} ± {ai.ambientSigmaAvg.toFixed(1)}σ (+
+            {ai.noiseGateThreshold} ΔADC) · MEDIAN-3 FILTER ON
           </div>
         </div>
 
-        {/* Primary 12-Col Grid: 7 Cols LEFT (Array + Clarity Deck) | 5 Cols RIGHT (Acoustics + Physical-AI) */}
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-          {/* LEFT COLUMN (PRIMARY PREFERENCE: ARRAY + VOICE CLARITY DECK) */}
           <div className="flex flex-col gap-3.5 lg:col-span-7">
             <TacticalArrayScope
               channels={channels}
@@ -455,7 +458,6 @@ export function App() {
             />
           </div>
 
-          {/* RIGHT COLUMN (SECONDARY SIDE: ACOUSTICS, PHYSICAL-AI, OSCILLOSCOPE, LOG & HW) */}
           <div className="flex flex-col gap-3.5 lg:col-span-5">
             <PhysicalAIPanel
               ai={ai}
@@ -463,6 +465,7 @@ export function App() {
               scenario={scenario}
               onScenarioChange={handleScenarioChange}
               onGateChange={handleGateChange}
+              onCalibrateFloor={handleCalibrateFloor}
             />
             <AcousticOscilloscope
               waveform={waveform}

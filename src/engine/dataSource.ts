@@ -1,13 +1,8 @@
 import { DemoScenario, MIC_IDS, MIC_META, MicId, RawSample } from './types';
 
 /**
- * Realistic multi-microphone acoustic waveform simulator for DEMO MODE.
- * Generates physically distinct envelopes for:
- * - Tapping / Knocking (sharp percussive impulses)
- * - Moaning / Groaning (sustained low-mid vocal resonance)
- * - Breathing / Gasping (slow periodic respiratory cycle)
- * - Voice / Help Call (modulated speech bursts)
- * - External low-level ambient noise (sub-gate rumble / wind)
+ * High-precision 25 Hz multi-microphone acoustic simulator for DEMO MODE.
+ * Includes RMS, ZCR, and microsecond TDOA propagation delays across the square array.
  */
 export class DemoAcousticSimulator {
   private tick = 0;
@@ -43,9 +38,8 @@ export class DemoAcousticSimulator {
 
   public nextSample(): RawSample {
     this.tick++;
-    const t = this.tick * 0.05; // 20 Hz sampling step
+    const t = this.tick * 0.04; // 25 Hz sampling step
 
-    // Determine effective mode during AUTO_CYCLE (rotates every ~6.5 seconds)
     let effective: Exclude<DemoScenario, 'AUTO_CYCLE'> = 'TAPPING';
     if (this.scenario === 'AUTO_CYCLE') {
       const slot = Math.floor(t / 6.5) % 5;
@@ -72,40 +66,45 @@ export class DemoAcousticSimulator {
       effective = this.scenario;
     }
 
-    // Base ambient rubble floor (~92 ADC) + low external rumble
     const ambientRumble =
-      92 + Math.sin(t * 0.9) * 5 + Math.cos(t * 2.1) * 3;
+      92 + Math.sin(t * 0.9) * 4 + Math.cos(t * 2.1) * 2.5;
 
-    // Generate source envelope according to physical acoustic profile
     let sourceAmp = 0;
+    let baseZcr = 4;
+    let rmsRatio = 0.55;
     let isUniformNoise = false;
 
     if (effective === 'NOISE_REJECT') {
-      // Low external machinery / wind rumble across all 4 mics (should be ignored!)
-      sourceAmp = 18 + Math.sin(t * 3.2) * 7 + (Math.random() - 0.5) * 8;
+      sourceAmp = 17 + Math.sin(t * 3.2) * 6 + (Math.random() - 0.5) * 7;
+      baseZcr = 3;
+      rmsRatio = 0.72;
       isUniformNoise = true;
     } else if (effective === 'TAPPING') {
-      // Sharp percussive tap bursts every ~0.85s (high crest factor)
       const phase = t % 0.85;
+      baseZcr = 18;
+      rmsRatio = 0.34;
       if (phase < 0.07) {
         sourceAmp = 285 * Math.exp(-phase * 28);
       } else if (phase > 0.24 && phase < 0.31) {
         sourceAmp = 230 * Math.exp(-(phase - 0.24) * 30);
       }
     } else if (effective === 'MOANING') {
-      // Sustained low-mid vocal moan (long duty cycle, smooth taper)
       const phase = t % 3.4;
+      baseZcr = 7;
+      rmsRatio = 0.68;
       if (phase > 0.35 && phase < 2.65) {
         const env = Math.sin(((phase - 0.35) / 2.3) * Math.PI);
-        sourceAmp = 175 * Math.pow(env, 0.65) * (0.9 + 0.1 * Math.sin(t * 9));
+        sourceAmp = 175 * Math.pow(env, 0.65) * (0.92 + 0.08 * Math.sin(t * 9));
       }
     } else if (effective === 'BREATHING') {
-      // Periodic slow inhale/exhale (~0.42 Hz, moderate amplitude above gate)
       const breathWave = Math.max(0, Math.sin(t * Math.PI * 0.95));
       sourceAmp = 118 * Math.pow(breathWave, 1.8);
+      baseZcr = 10;
+      rmsRatio = 0.58;
     } else if (effective === 'VOICE') {
-      // Modulated syllabic distress speech bursts ("Help!")
       const phase = t % 2.4;
+      baseZcr = 14;
+      rmsRatio = 0.52;
       if (phase < 1.5) {
         const syllabic = 0.5 + 0.5 * Math.sin(t * 17);
         const wordEnv = Math.sin((phase / 1.5) * Math.PI);
@@ -114,23 +113,28 @@ export class DemoAcousticSimulator {
     }
 
     const values: Record<MicId, number> = { M1: 92, M2: 92, M3: 92, M4: 92 };
+    const rms: Partial<Record<MicId, number>> = {};
+    const zcr: Partial<Record<MicId, number>> = {};
     const onsetUs: Partial<Record<MicId, number>> = {};
 
     for (const id of MIC_IDS) {
       const meta = MIC_META[id];
-      const jitter = (Math.random() - 0.5) * 10;
+      const jitter = (Math.random() - 0.5) * 7;
 
       if (isUniformNoise) {
-        values[id] = Math.round(Math.max(0, Math.min(1023, ambientRumble + sourceAmp + jitter)));
+        const v = Math.round(Math.max(0, Math.min(1023, ambientRumble + sourceAmp + jitter)));
+        values[id] = v;
+        rms[id] = Math.round(sourceAmp * rmsRatio);
+        zcr[id] = baseZcr;
       } else {
         const dx = meta.x - this.activeSourceX;
         const dy = meta.y - this.activeSourceY;
-        const dist = Math.sqrt(dx * dx + dy * dy); // ~0.2 to ~2.6
-        // Inverse-distance acoustic attenuation across rubble array
+        const dist = Math.sqrt(dx * dx + dy * dy);
         const attenuation = 1 / (0.62 + dist * 0.92);
         const signal = sourceAmp * attenuation;
         values[id] = Math.round(Math.max(0, Math.min(1023, ambientRumble + signal + jitter)));
-        // Simulated propagation delay in microseconds (~343 m/s across 1m square)
+        rms[id] = Math.round(signal * rmsRatio);
+        zcr[id] = Math.max(1, Math.round(baseZcr * (0.85 + Math.random() * 0.3)));
         onsetUs[id] = Math.round(dist * 1450);
       }
     }
@@ -141,14 +145,17 @@ export class DemoAcousticSimulator {
       M2: values.M2,
       M3: values.M3,
       M4: values.M4,
+      rms,
+      zcr,
       onsetUs,
+      adcBits: 12,
     };
   }
 }
 
 /**
  * Validate incoming JSON line from Arduino UNO Q (Serial or WebSocket).
- * Expected format: { "timestamp": 0, "M1": 120, "M2": 145, "M3": 110, "M4": 180 }
+ * Supports both 10-bit (0..1023) and 12-bit (0..4095) precision packets with optional RMS/ZCR/onsetUs.
  */
 export function parseHardwarePacket(rawText: string): RawSample | null {
   try {
@@ -162,15 +169,32 @@ export function parseHardwarePacket(rawText: string): RawSample | null {
     if ([m1, m2, m3, m4].some((v) => Number.isNaN(v) || v < 0 || v > 4095)) {
       return null;
     }
-    // Scale 12-bit ADC if >1023, otherwise preserve 10-bit 0..1023
-    const scale = Math.max(m1, m2, m3, m4) > 1023 ? 1023 / 4095 : 1;
+
+    const adcBits = Number(obj.adcBits) === 12 || Math.max(m1, m2, m3, m4) > 1023 ? 12 : 10;
+    const scale = adcBits === 12 ? 1023 / 4095 : 1;
+
+    const scaleMap = (src: unknown): Partial<Record<MicId, number>> | undefined => {
+      if (!src || typeof src !== 'object') return undefined;
+      const out: Partial<Record<MicId, number>> = {};
+      for (const id of MIC_IDS) {
+        const val = Number((src as Record<string, unknown>)[id]);
+        if (!Number.isNaN(val) && val >= 0) {
+          out[id] = Math.round(val * scale);
+        }
+      }
+      return out;
+    };
+
     return {
       timestamp: Date.now(),
       M1: Math.round(m1 * scale),
       M2: Math.round(m2 * scale),
       M3: Math.round(m3 * scale),
       M4: Math.round(m4 * scale),
+      rms: scaleMap(obj.rms),
+      zcr: obj.zcr && typeof obj.zcr === 'object' ? obj.zcr : undefined,
       onsetUs: obj.onsetUs && typeof obj.onsetUs === 'object' ? obj.onsetUs : undefined,
+      adcBits,
     };
   } catch {
     return null;

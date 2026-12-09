@@ -148,20 +148,23 @@ export type DemoScenario =
 
 export interface RawSample {
   timestamp: number; // ms epoch
-  M1: number; // 0..1023 raw ADC
+  M1: number; // normalized 0..1023
   M2: number;
   M3: number;
   M4: number;
-  // Optional hint from demo generator for acoustic texture (never used to cheat classifier!)
+  rms?: Partial<Record<MicId, number>>;
+  zcr?: Partial<Record<MicId, number>>;
   onsetUs?: Partial<Record<MicId, number>>;
+  adcBits?: number;
 }
 
 export interface ChannelTelemetry {
   id: MicId;
   enabled: boolean;
   raw: number; // 0..1023
-  noiseFloor: number; // adaptive rolling baseline
-  processed: number; // noise-gated signal above floor (0..1023)
+  noiseFloor: number; // adaptive rolling baseline (mu)
+  noiseSigma: number; // adaptive noise std-dev (sigma)
+  processed: number; // median-filtered noise-gated signal above floor
   peak: number; // recent peak
   snrDb: number;
   clarityScore: number; // 0..100 relative clarity share
@@ -189,6 +192,9 @@ export interface PhysicalAIState {
   modulationHz: number;
   noiseGateThreshold: number; // ADC delta above floor
   ambientFloorAvg: number;
+  ambientSigmaAvg: number;
+  isCalibrating: boolean;
+  calibrationProgress: number; // 0..100
   suppressedNoiseCount: number;
   usefulEventCount: number;
   reason: string;
